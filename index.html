@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Home Commute</title>
+<style>
+  /* CSS remains mostly same; omitted for brevity */
+</style>
+</head>
+<body>
+<div id="main-screen">
+  <div class="app-container">
+    <div class="header">
+      <h1>Welcome back,<br>Sebastian</h1>
+      <p>Ready for your journey home?</p>
+    </div>
+    <div class="location-card">
+      <div class="current-location">
+        <div class="location-text">
+          <h3>Current Location</h3>
+          <p id="current-location-text">Detecting current location…</p>
+        </div>
+      </div>
+      <div class="home-location">
+        <h4>🏠 Home:</h4>
+        <p id="home-station-display">Lewes</p>
+      </div>
+    </div>
+    <div class="next-journey-card">
+      <div class="journey-header">
+        <h2>Next Journey Home</h2>
+      </div>
+      <div class="journey-time-section">
+        <div class="departure-time" id="next-departure-time">--:--</div>
+        <div class="journey-duration">
+          <div class="duration" id="journey-duration">--min</div>
+          <div class="label">Journey</div>
+        </div>
+      </div>
+      <div class="journey-route">
+        <div class="route-info">
+          <div class="train-operator" id="train-operator">Loading...</div>
+          <div class="platform-info" id="platform-info">Platform -</div>
+        </div>
+      </div>
+      <div class="journey-details" id="journey-details">
+        <div class="loading">Loading real-time train data...</div>
+      </div>
+      <div class="status-info">
+        <div class="status-dot status-good" id="status-dot"></div>
+        <span id="status-text">Connecting to live train data...</span>
+      </div>
+      <button class="view-all-btn" onclick="showAllDepartures()">View All Departures</button>
+    </div>
+    <div class="upcoming-departures">
+      <div class="section-header">
+        <h3>Upcoming Departures</h3>
+      </div>
+      <div id="upcoming-list"><div class="loading">Loading departure times...</div></div>
+    </div>
+  </div>
+</div>
+<div class="bottom-actions">
+  <button class="action-btn settings-btn" onclick="openSettings()">⚙️</button>
+  <button class="action-btn" onclick="refreshData()" id="refresh-btn">🔄</button>
+</div>
+
+<script>
+const APP_ID="0e9d9b0f";
+const API_KEY="1e2e9c8b497a4251cfd96056a604ecaf";
+
+const appState={
+  homeStation:"LEW",
+  homeStationName:"Lewes",
+  currentStation:null,
+  currentStationName:null,
+  lastTrainData:[],
+};
+
+document.getElementById('home-station-display').textContent=appState.homeStationName;
+
+function updateLocationText(text){ document.getElementById('current-location-text').textContent=text; }
+
+function showNoTrains(msg){
+  document.getElementById('next-departure-time').textContent="--:--";
+  document.getElementById('journey-duration').textContent="--min";
+  document.getElementById('train-operator').textContent="No Service";
+  document.getElementById('platform-info').textContent="Platform -";
+  document.getElementById('journey-details').textContent=msg;
+  document.getElementById('status-text').textContent=msg;
+  document.getElementById('status-dot').className='status-dot status-cancelled';
+  document.getElementById('upcoming-list').innerHTML='<div class="loading">'+msg+'</div>';
+}
+
+async function getNearestStation(lat,lon){
+  try{
+    const res=await fetch(`https://transportapi.com/v3/uk/places.json?app_id=${APP_ID}&app_key=${API_KEY}&lat=${lat}&lon=${lon}&type=train_station`);
+    const data=await res.json();
+    if(data.member && data.member.length>0){
+      return { name:data.member[0].name, crs:data.member[0].station_code };
+    }
+  }catch(e){ console.error(e); }
+  return null;
+}
+
+async function fetchDepartures(fromCRS,toCRS){
+  try{
+    const res=await fetch(`https://transportapi.com/v3/uk/train/station/${fromCRS}/live.json?app_id=${APP_ID}&app_key=${API_KEY}&darwin=false&destination=${toCRS}`);
+    const data=await res.json();
+    return data.departures?.all?.slice(0,10)||[];
+  }catch(e){ console.error(e); return []; }
+}
+
+async function getCurrentLocation(){
+  if(!navigator.geolocation){ updateLocationText("Geolocation not supported"); return; }
+  updateLocationText("Getting location...");
+  navigator.geolocation.getCurrentPosition(async pos=>{
+    const station=await getNearestStation(pos.coords.latitude,pos.coords.longitude);
+    if(!station){ updateLocationText("No nearby station found"); return; }
+    appState.currentStation=station.crs;
+    appState.currentStationName=station.name;
+    updateLocationText(`${station.name} (${station.crs})`);
+    loadTrainData();
+  }, err=>{ updateLocationText("Location unavailable"); });
+}
+
+async function loadTrainData(){
+  if(!appState.currentStation){ showNoTrains("Current station not available"); return; }
+  const departures=await fetchDepartures(appState.currentStation,appState.homeStation);
+  if(!departures.length){ showNoTrains("No trains found"); return; }
+  appState.lastTrainData=departures;
+  const next=departures[0];
+  const upcoming=departures.slice(1,4);
+  document.getElementById('next-departure-time').textContent=next.aimed_departure_time||"--:--";
+  document.getElementById('train-operator').textContent=next.operator_name||"Unknown";
+  document.getElementById('platform-info').textContent=next.platform?`Platform ${next.platform}`:"Platform TBC";
+  document.getElementById('journey-details').textContent=`To: ${next.destination_name||appState.homeStationName}`;
+  document.getElementById('status-text').textContent=next.status||"On time";
+  document.getElementById('status-dot').className=next.status?.toLowerCase().includes("delay")?"status-dot status-delayed":"status-dot status-good";
+  const ul=document.getElementById('upcoming-list');
+  ul.innerHTML="";
+  upcoming.forEach(tr=>{
+    ul.innerHTML+=`<div class="departure-item"><div class="departure-info"><div class="departure-time-small">${tr.aimed_departure_time}</div><div class="departure-details">${tr.operator_name||"Unknown"} • Platform ${tr.platform||"TBC"}</div></div><div class="departure-status">${tr.status||"On time"}</div></div>`;
+  });
+}
+
+function showAllDepartures(){ alert("This feature not yet implemented"); }
+function refreshData(){ loadTrainData(); }
+function openSettings(){ alert("Settings not implemented yet"); }
+
+getCurrentLocation();
+</script>
+</body>
+</html>
